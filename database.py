@@ -1,9 +1,21 @@
+import os
 import sqlite3
 from pathlib import Path
 
-DB_PATH = Path(__file__).resolve().parent / "codeg.db"
+XP_PER_LEVEL = 500  # Matches dashboard; change to 10 if you want fast level-ups
 
-XP_PER_LEVEL = 10  # Every 10 XP -> Next Level
+
+def get_db_path() -> Path:
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if local_app_data:
+        base_dir = Path(local_app_data) / "CodeG"
+    else:
+        base_dir = Path.home() / ".codeg"
+    base_dir.mkdir(parents=True, exist_ok=True)
+    return base_dir / "codeg.db"
+
+
+DB_PATH = get_db_path()
 
 AVATARS = [
     {"key": "king", "label": "King", "symbol": "👑"},
@@ -40,7 +52,14 @@ def compute_rank(level: int) -> str:
     return "Pro"
 
 
-def init_db(default_player: str = "Player 1", default_avatar: str = "king"):
+def _normalize_name(name: str | None) -> str:
+    cleaned = (name or "").strip()
+    if not cleaned:
+        raise ValueError("Player name is required.")
+    return cleaned
+
+
+def init_db(default_player: str | None = None, default_avatar: str = "king"):
     with get_connection() as conn:
         conn.execute(
             """
@@ -53,7 +72,6 @@ def init_db(default_player: str = "Player 1", default_avatar: str = "king"):
             )
             """
         )
-        # Backward compatibility if older DB has no avatar column
         cols = [r["name"] for r in conn.execute("PRAGMA table_info(players)").fetchall()]
         if "avatar" not in cols:
             conn.execute("ALTER TABLE players ADD COLUMN avatar TEXT NOT NULL DEFAULT 'king'")
@@ -67,28 +85,31 @@ def init_db(default_player: str = "Player 1", default_avatar: str = "king"):
             )
             """
         )
-        conn.execute(
-            """
-            INSERT OR IGNORE INTO players (name, avatar, xp, missions_solved)
-            VALUES (?, ?, 0, 0)
-            """,
-            (default_player, default_avatar),
-        )
+
+        if default_player and default_player.strip():
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO players (name, avatar, xp, missions_solved)
+                VALUES (?, ?, 0, 0)
+                """,
+                (default_player.strip(), default_avatar),
+            )
         conn.commit()
 
 
 def set_player_avatar(name: str, avatar_key: str):
-    init_db(name, avatar_key)
+    clean_name = _normalize_name(name)
+    init_db(clean_name, avatar_key)
     with get_connection() as conn:
         conn.execute(
             "UPDATE players SET avatar = ? WHERE name = ?",
-            (avatar_key, name),
+            (avatar_key, clean_name),
         )
         conn.commit()
 
 
-def get_player_stats(name: str = "Player 1") -> dict:
-    clean_name = (name or "Player 1").strip() or "Player 1"
+def get_player_stats(name: str) -> dict:
+    clean_name = _normalize_name(name)
     init_db(clean_name)
     with get_connection() as conn:
         row = conn.execute(
@@ -100,14 +121,22 @@ def get_player_stats(name: str = "Player 1") -> dict:
             (clean_name,),
         ).fetchall()
 
-    xp = int(row["xp"])
-    solved = int(row["missions_solved"])
-    avatar = row["avatar"] or "king"
+    if row is None:
+        xp = 0
+        solved = 0
+        avatar = "king"
+        display_name = clean_name
+    else:
+        xp = int(row["xp"])
+        solved = int(row["missions_solved"])
+        avatar = row["avatar"] or "king"
+        display_name = row["name"]
+
     level = compute_level(xp)
     rank = compute_rank(level)
 
     return {
-        "name": row["name"],
+        "name": display_name,
         "avatar": avatar,
         "avatar_symbol": get_avatar_symbol(avatar),
         "xp": xp,
@@ -121,7 +150,7 @@ def get_player_stats(name: str = "Player 1") -> dict:
 
 
 def record_mission_solve(name: str, mission_id: str, xp_reward: int = 10) -> dict:
-    clean_name = (name or "Player 1").strip() or "Player 1"
+    clean_name = _normalize_name(name)
     init_db(clean_name)
     reward = 10 if xp_reward is None else max(1, int(xp_reward))
 

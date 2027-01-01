@@ -1,29 +1,45 @@
 import json
+import os
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
 from database import AVATARS, get_player_stats, init_db, set_player_avatar
 from game import GameWindow
 
 XP_PER_LEVEL = 500
 MAX_LEVEL = 150
-PROFILE_CONFIG_FILE = Path(__file__).resolve().parent / "codeg_profile.json"
+
+
+def get_profile_config_path() -> Path:
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if local_app_data:
+        base_dir = Path(local_app_data) / "CodeG"
+    else:
+        base_dir = Path.home() / ".codeg"
+    base_dir.mkdir(parents=True, exist_ok=True)
+    return base_dir / "codeg_profile.json"
+
+
+PROFILE_CONFIG_FILE = get_profile_config_path()
 
 
 class CodegDashboard:
     def __init__(self, root: tk.Tk):
         self.root = root
         self.root.title("CODEG - Dashboard")
-        self.root.geometry("860x600")
+        self.root.geometry("860x620")
         self.root.configure(bg="#121622")
 
         saved_profile = self._load_profile_config()
-        self.player_name = saved_profile.get("name", "Player 1")
+        raw_name = str(saved_profile.get("name", "")).strip()
+        self.player_name = raw_name
         self.selected_avatar = saved_profile.get("avatar", "king")
-        self.is_profile_locked = bool(saved_profile.get("locked", False))
+        self.is_profile_locked = bool(saved_profile.get("locked", False) and raw_name)
 
-        init_db(self.player_name, self.selected_avatar)
+        if self.player_name:
+            init_db(self.player_name, self.selected_avatar)
+
         self.build_dashboard()
         self.refresh_stats()
         self._apply_setup_visibility()
@@ -31,7 +47,8 @@ class CodegDashboard:
     def _load_profile_config(self) -> dict:
         if PROFILE_CONFIG_FILE.exists():
             try:
-                return json.loads(PROFILE_CONFIG_FILE.read_text(encoding="utf-8"))
+                data = json.loads(PROFILE_CONFIG_FILE.read_text(encoding="utf-8"))
+                return data if isinstance(data, dict) else {}
             except Exception:
                 return {}
         return {}
@@ -84,7 +101,7 @@ class CodegDashboard:
             insertbackground="white",
             width=20,
         )
-        self.name_entry.insert(0, "" if self.player_name == "Player 1" else self.player_name)
+        self.name_entry.insert(0, self.player_name)
         self.name_entry.pack(side="left", padx=(0, 8))
 
         tk.Button(
@@ -136,7 +153,7 @@ class CodegDashboard:
 
         self.player_label = tk.Label(
             card,
-            text="👑",
+            text="👑 Enter your name",
             font=("Segoe UI", 17, "bold"),
             bg="#1c2336",
             fg="white",
@@ -216,6 +233,17 @@ class CodegDashboard:
 
         tk.Button(
             btn_frame,
+            text="CHANGE PROFILE",
+            font=("Segoe UI", 12, "bold"),
+            bg="#334155",
+            fg="white",
+            padx=20,
+            pady=12,
+            command=self.unlock_profile,
+        ).pack(side="left", padx=10)
+
+        tk.Button(
+            btn_frame,
             text="REFRESH STATS",
             font=("Segoe UI", 12, "bold"),
             bg="#242d42",
@@ -231,19 +259,35 @@ class CodegDashboard:
         else:
             self.setup_frame.pack(pady=(0, 14), before=self.player_label.master)
 
-    def apply_player_name(self):
+    def unlock_profile(self):
+        self.is_profile_locked = False
+        self._save_profile_config()
+        self._apply_setup_visibility()
+        self.name_entry.delete(0, "end")
+        self.name_entry.insert(0, self.player_name)
+        self.name_entry.focus_set()
+
+    def apply_player_name(self) -> bool:
         typed = self.name_entry.get().strip()
-        self.player_name = typed if typed else "Player 1"
+        if not typed:
+            messagebox.showwarning("Profile Required", "Please enter your player name first.")
+            self.name_entry.focus_set()
+            return False
+
+        self.player_name = typed
         self.is_profile_locked = True
         init_db(self.player_name, self.selected_avatar)
         set_player_avatar(self.player_name, self.selected_avatar)
         self._save_profile_config()
         self._apply_setup_visibility()
         self.refresh_stats()
+        return True
 
     def change_avatar(self, avatar_key: str):
         self.selected_avatar = avatar_key
-        set_player_avatar(self.player_name, avatar_key)
+        if self.player_name:
+            init_db(self.player_name, self.selected_avatar)
+            set_player_avatar(self.player_name, avatar_key)
         self._save_profile_config()
         self.refresh_stats()
 
@@ -264,8 +308,8 @@ class CodegDashboard:
         return fallback_rank or "Master"
 
     def start_game(self):
-        if not self.is_profile_locked:
-            self.apply_player_name()
+        if not self.is_profile_locked and not self.apply_player_name():
+            return
         GameWindow(
             self.root,
             player_name=self.player_name,
@@ -273,7 +317,19 @@ class CodegDashboard:
         )
 
     def refresh_stats(self):
-        stats = get_player_stats(self.player_name)
+        self._highlight_avatar(self.selected_avatar)
+
+        if not self.player_name:
+            self.player_label.config(text="👑 Enter your name")
+            self.level_label.config(text="Level: 1 (Noob)")
+            self.xp_label.config(text="XP: 0")
+            self.missions_label.config(text="Missions Solved: 0")
+            self.progress_label.config(text=f"Next Level Progress: 0 / {XP_PER_LEVEL} XP")
+            self.progress_bar["maximum"] = XP_PER_LEVEL
+            self.progress_bar["value"] = 0
+            return
+
+        stats = get_player_stats(self.player_name) or {}
         self.selected_avatar = stats.get("avatar", self.selected_avatar)
         self._highlight_avatar(self.selected_avatar)
 

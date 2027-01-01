@@ -34,10 +34,12 @@ class GameWindow(tk.Toplevel):
         self.title("CODEG - Missions")
         self.geometry("760x570")
         self.configure(bg="#141824")
-        self.player_name = player_name
+
+        clean_name = (player_name or "").strip()
+        self.player_name = clean_name if clean_name else "Player"
         self.on_progress_updated = on_progress_updated
 
-        self.stats = get_player_stats(player_name)
+        self.stats = get_player_stats(self.player_name) or {}
         self.current_index = self._find_next_unsolved_index(0)
         self._auto_advance_job = None
 
@@ -59,7 +61,7 @@ class GameWindow(tk.Toplevel):
             self._auto_advance_job = None
 
     def _find_next_unsolved_index(self, start_from: int = 0) -> int:
-        solved_ids = set(self.stats.get("solved_ids", set()))
+        solved_ids = set(self.stats.get("solved_ids") or ())
         total = len(MISSIONS)
         for offset in range(total):
             idx = (start_from + offset) % total
@@ -170,7 +172,7 @@ class GameWindow(tk.Toplevel):
     def _load_mission(self, index: int, status_msg: str = "", status_color: str = "#cbd5e1"):
         self.current_index = max(0, min(index, len(MISSIONS) - 1))
         mission = MISSIONS[self.current_index]
-        solved_ids = set(self.stats.get("solved_ids", set()))
+        solved_ids = set(self.stats.get("solved_ids") or ())
         solved_tag = " [SOLVED]" if mission["id"] in solved_ids else ""
 
         self.mission_selector.current(self.current_index)
@@ -183,7 +185,7 @@ class GameWindow(tk.Toplevel):
     def _go_to_next_mission(self, status_msg: str = "", status_color: str = "#4ade80"):
         self._cancel_auto_advance()
         self.submit_btn.config(state="normal")
-        solved_ids = set(self.stats.get("solved_ids", set()))
+        solved_ids = set(self.stats.get("solved_ids") or ())
         next_idx = self._find_next_unsolved_index(self.current_index + 1)
 
         if len(solved_ids) == len(MISSIONS):
@@ -209,11 +211,13 @@ class GameWindow(tk.Toplevel):
             return
 
         actual_output = stdout_buffer.getvalue().strip()
-        expected_output = mission["expected_output"].strip()
+        expected_output = str(mission.get("expected_output", "")).strip()
 
         if actual_output != expected_output:
             hint = ""
-            if f'"{expected_output}"' in user_code or f"'{expected_output}'" in user_code:
+            if expected_output and (
+                f'"{expected_output}"' in user_code or f"'{expected_output}'" in user_code
+            ):
                 hint = " (Remove quotes around variable name!)"
             self.status_label.config(
                 text=f"Expected '{expected_output}', got '{actual_output}'{hint}",
@@ -233,7 +237,7 @@ class GameWindow(tk.Toplevel):
             if isinstance(updated_stats, dict):
                 self.stats = updated_stats
             else:
-                self.stats = get_player_stats(self.player_name)
+                self.stats = get_player_stats(self.player_name) or {}
         except Exception as exc:
             self.status_label.config(text=f"Solved, but save failed: {exc}", fg="#fb923c")
             return
